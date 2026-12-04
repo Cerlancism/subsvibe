@@ -88,12 +88,12 @@ export ANIME_WHISPER_BATCH_SIZE="16"            # lower if you hit OOM
 # --- OpenRouter backend (TRANSCRIPT_BACKEND=openrouter) ---
 # Remote: the server re-encodes each chunk (lossless FLAC while it fits the
 # request cap, else Opus) and forwards it to OpenRouter.
-# microsoft/mai-transcribe-2 is long-form (up to an hour per
+# microsoft/mai-transcribe-2.5 (default) is long-form (up to an hour per
 # request, verbatim, language auto-detected); any other id, such as the
 # whisper ones, is fed in 30 s windows like a local Whisper. The key is read
 # from the environment only; scripts/backends/env.openrouter.sh has every knob.
 #export OPENROUTER_API_KEY=""
-#export OPENROUTER_MODEL_ID="microsoft/mai-transcribe-2"
+#export OPENROUTER_MODEL_ID="microsoft/mai-transcribe-2.5"
 #export OPENROUTER_MODEL_ID="x-ai/grok-stt-2.0"
 #export OPENROUTER_MODEL_ID="elevenlabs/scribe-v2"
 #export OPENROUTER_MODEL_ID="openai/whisper-large-v3"

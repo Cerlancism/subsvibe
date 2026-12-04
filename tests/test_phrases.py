@@ -5,7 +5,7 @@ Run directly (no pytest):  scripts/core/python.sh tests/test_phrases.py
 Covers the plumbing only: the client's --phrases file shapes and the form
 field it adds to every request, the server's parse of that field, and the
 remote backend's request body (Azure `phraseList` under `provider.options`
-for mai-transcribe-2, nothing for a model without a phrase-list input). What
+for mai-transcribe models, nothing for a model without a phrase-list input). What
 the list does to a transcript is measured against the real API, not here.
 """
 from __future__ import annotations
@@ -102,11 +102,14 @@ def check_remote_body() -> None:
     backend = remote.RemoteBackend("microsoft/mai-transcribe-2")
     audio = np.zeros(16000, dtype=np.float32)
 
+    style = {"enhancedMode": {"modelOptions": {"transcribeStyle": "verbatim"}}}
     backend.transcribe_result(audio, None, None, True, phrases=["山田太郎", "Alpha"])
-    assert sent[-1]["provider"] == {"options": {"azure": {"phraseList": {"phrases": ["山田太郎", "Alpha"]}}}}
+    assert sent[-1]["provider"] == {"options": {"azure": {**style, "phraseList": {"phrases": ["山田太郎", "Alpha"]}}}}
     assert "山田太郎".encode("utf-8") in raw[-1]  # raw UTF-8 in the body, not \u escapes
     backend.transcribe_result(audio, None, None, True)
-    assert "provider" not in sent[-1]
+    assert sent[-1]["provider"] == {"options": {"azure": style}}
+    backend.transcribe_result(audio, None, None, True, model_id="microsoft/mai-transcribe-2.5", phrases=["山田太郎"])
+    assert sent[-1]["provider"] == {"options": {"azure": {**style, "phraseList": {"phrases": ["山田太郎"]}}}}
     backend.transcribe_result(audio, None, None, True, model_id="x-ai/grok-stt-2.0", phrases=["山田太郎"])
     assert "provider" not in sent[-1]
     # Azure caps: over-long phrases dropped, the rest cut to the count cap.

@@ -9,6 +9,20 @@ metadata:
 
 Builds on [[file-chunk-scan-window]] (the `openrouter` backend).
 
+mai-transcribe-2.5 takes the same list (checked 2026-12-04: a 12-term
+list of names it never produces unaided came back spelled as listed for
+8 of them, 0 without the list), so both models share `MAI_SPEC`. The
+caps and dilution curve below were measured on mai-2 only.
+
+Style x model with the same 12-term list (2026-12-04): the list works
+under both `verbatim` and `clean` on both models, with about the same hit
+count (8-10 of 12); style does not change how the list is taken. mai-2
+applies it harder: it fixes recurring terms everywhere, but also leaks a
+listed term onto a similar-sounding different one (one name substituted
+for another 3 times). mai-2.5 applies it more conservatively: no leaks,
+but a listed compound term it already mishears consistently is
+corrected only sometimes, and some listed names are not taken at all.
+
 ## How it flows (as built 2026-11-15)
 
 - Client: `--phrases FILE` (repeatable, concatenated in order) and

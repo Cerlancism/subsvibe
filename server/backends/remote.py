@@ -172,6 +172,10 @@ class RemoteModelSpec:
     # the model takes none and phrases are dropped. OpenRouter passes
     # unknown option keys through silently, so only a measured row sets it.
     phrase_list_provider: str | None = None
+    # Azure MAI `transcribeStyle` ("verbatim" / "clean"), sent on every
+    # request as `provider.options.azure.enhancedMode.modelOptions`, or None
+    # to send nothing and take the provider's default.
+    transcribe_style: str | None = None
 
     @property
     def entries_from(self) -> str:
@@ -196,17 +200,18 @@ LONG_FORM_SPEC = RemoteModelSpec(
     trust_segments=False,
 )
 
-# mai-transcribe-2 runs on Azure, whose MAI request takes `phraseList`;
-# OpenRouter forwards it from `provider.options.azure` (measured 2026-11-15:
-# names in the list come back spelled as listed).
-MAI_SPEC = replace(LONG_FORM_SPEC, phrase_list_provider="azure")
+# The mai models run on Azure, whose MAI request takes `phraseList` and
+# `transcribeStyle`; OpenRouter forwards both from `provider.options.azure`
+# (phrase list measured 2026-11-15 on mai-transcribe-2 and 2026-12-04 on
+# 2.5: names in the list come back spelled as listed). The style is pinned
+# rather than left to the provider default (measured 2026-12-04: on
+# mai-transcribe-2 the default is verbatim; on 2.5 unset and verbatim read
+# alike, and only "clean" changes its output).
+MAI_SPEC = replace(LONG_FORM_SPEC, phrase_list_provider="azure", transcribe_style="verbatim")
 
 MODEL_SPECS: dict[str, RemoteModelSpec] = {
     "microsoft/mai-transcribe-2": MAI_SPEC,
-    # Released 2026-12-03 as mai-transcribe-2's successor; same long-form
-    # shape. Its phrase list through Azure is not measured yet, so phrases
-    # are dropped until it is.
-    "microsoft/mai-transcribe-2.5": LONG_FORM_SPEC,
+    "microsoft/mai-transcribe-2.5": MAI_SPEC,
     "x-ai/grok-stt-2.0": LONG_FORM_SPEC,
     "elevenlabs/scribe-v2": LONG_FORM_SPEC,
 }
@@ -482,9 +487,14 @@ class RemoteBackend(Backend):
             fields["language"] = to_iso_code(language)
         if prompt and spec.send_prompt:
             fields["prompt"] = prompt
+        options: dict = {}
+        if spec.transcribe_style:
+            options["azure"] = {"enhancedMode": {"modelOptions": {"transcribeStyle": spec.transcribe_style}}}
         if phrases and spec.phrase_list_provider:
             phrases = self._fit_phrase_list(model_id, phrases)
-            fields["provider"] = {"options": {spec.phrase_list_provider: {"phraseList": {"phrases": phrases}}}}
+            options.setdefault(spec.phrase_list_provider, {})["phraseList"] = {"phrases": phrases}
+        if options:
+            fields["provider"] = {"options": options}
 
         if spec.transport == "json":
             fields["input_audio"] = {"data": base64.b64encode(payload).decode("ascii"), "format": json_format}

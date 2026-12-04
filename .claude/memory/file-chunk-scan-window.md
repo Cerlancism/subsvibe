@@ -43,9 +43,12 @@ the 100 min clip: 2965 s + 3071 s.
 
 ## Settings as built (2026-10-12; constants in `./server/backends/config.py`)
 
-- **Model** `microsoft/mai-transcribe-2`, one request per chunk, verbatim:
-  no `transcribeStyle`, no diarization (`provider` carries only the phrase
-  list, see [[mai-phrase-list]]). `prompt` is
+- **Model** `microsoft/mai-transcribe-2.5` (default since 2026-12-04,
+  user's call after the 5 min read alone, 15/100 min samples not re-run;
+  `mai-transcribe-2` before), one request per chunk:
+  `transcribeStyle: verbatim` sent explicitly on both mai rows since
+  2026-12-04 (`transcribe_style` in the spec), no diarization (`provider`
+  carries the style and the phrase list, see [[mai-phrase-list]]). `prompt` is
   dropped (`send_prompt=False` in the spec). `language` is forwarded only
   when the client gives one; otherwise detected (returned `ja`).
 - **Spec table** `MODEL_SPECS` in `./server/backends/remote.py`, keyed by
@@ -203,10 +206,17 @@ bitrate runs). Env: `OPENROUTER_API_KEY` from `OPENROUTER_KEY_GENERIC` in
   `sample_15mins_ja.control.srt`: it omits crosstalk and penalises the
   faithful transcript (`tests/srt_cer.py` was tried and deleted).
 - **mai-transcribe-2.5 vs 2** (released 2026-12-03, same $0.1/h, read
-  2026-12-04): registered with `LONG_FORM_SPEC` (same response shape;
-  Azure phrase list not measured, so phrases dropped). Cleaner and less
+  2026-12-04): shares `MAI_SPEC` with mai-2 (same response shape, takes
+  the Azure phrase list, see [[mai-phrase-list]]). Cleaner and less
   verbatim: drops fillers, repeats and overlapping backchannels, with some
-  real short reactions lost; no invented lines. Proper nouns lean kanji
+  real short reactions lost; no invented lines. That cleanliness is baked
+  in: `transcribeStyle` unset / `verbatim` / `clean` come back alike
+  (`clean` only adds formatting such as spoken "hashtag" -> `#`), so 2.5
+  has no verbatim mode. On mai-2 unset = `verbatim` (identical), `clean`
+  drops fillers and fewer line breaks. 2.5 unset / `verbatim` is
+  non-deterministic (proper-noun spellings and the odd short line change
+  run to run), but `clean` returned byte-identical text twice, so the
+  style still picks a different path; mai-2 repeats itself either way. Proper nouns lean kanji
   and land more often, but kana names get over-kanjified, and a misheard
   term becomes a plausible real word repeated consistently (harder to
   spot than a phonetic miss). Longer sentences mean more mid-word splits
