@@ -176,6 +176,12 @@ class RemoteModelSpec:
     # request as `provider.options.azure.enhancedMode.modelOptions`, or None
     # to send nothing and take the provider's default.
     transcribe_style: str | None = None
+    # Azure `profanityFilterMode` ("None" / "Masked" / "Removed" / "Tags"),
+    # sent on every request as `provider.options.azure`, or None to take the
+    # provider's default. The service defaults to "Masked" (each profane
+    # word replaced by a length-preserving asterisk run); mai rows pin
+    # "None" so the transcript keeps what was said.
+    profanity_filter: str | None = None
 
     @property
     def entries_from(self) -> str:
@@ -207,7 +213,12 @@ LONG_FORM_SPEC = RemoteModelSpec(
 # rather than left to the provider default (measured 2026-12-04: on
 # mai-transcribe-2 the default is verbatim; on 2.5 unset and verbatim read
 # alike, and only "clean" changes its output).
-MAI_SPEC = replace(LONG_FORM_SPEC, phrase_list_provider="azure", transcribe_style="verbatim")
+MAI_SPEC = replace(
+    LONG_FORM_SPEC,
+    phrase_list_provider="azure",
+    transcribe_style="verbatim",
+    profanity_filter="None",
+)
 
 MODEL_SPECS: dict[str, RemoteModelSpec] = {
     "microsoft/mai-transcribe-2": MAI_SPEC,
@@ -488,8 +499,12 @@ class RemoteBackend(Backend):
         if prompt and spec.send_prompt:
             fields["prompt"] = prompt
         options: dict = {}
-        if spec.transcribe_style:
-            options["azure"] = {"enhancedMode": {"modelOptions": {"transcribeStyle": spec.transcribe_style}}}
+        if spec.transcribe_style or spec.profanity_filter:
+            azure = options.setdefault("azure", {})
+            if spec.transcribe_style:
+                azure["enhancedMode"] = {"modelOptions": {"transcribeStyle": spec.transcribe_style}}
+            if spec.profanity_filter:
+                azure["profanityFilterMode"] = spec.profanity_filter
         if phrases and spec.phrase_list_provider:
             phrases = self._fit_phrase_list(model_id, phrases)
             options.setdefault(spec.phrase_list_provider, {})["phraseList"] = {"phrases": phrases}

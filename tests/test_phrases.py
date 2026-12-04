@@ -102,14 +102,17 @@ def check_remote_body() -> None:
     backend = remote.RemoteBackend("microsoft/mai-transcribe-2")
     audio = np.zeros(16000, dtype=np.float32)
 
-    style = {"enhancedMode": {"modelOptions": {"transcribeStyle": "verbatim"}}}
+    azure = {
+        "enhancedMode": {"modelOptions": {"transcribeStyle": "verbatim"}},
+        "profanityFilterMode": "None",
+    }
     backend.transcribe_result(audio, None, None, True, phrases=["山田太郎", "Alpha"])
-    assert sent[-1]["provider"] == {"options": {"azure": {**style, "phraseList": {"phrases": ["山田太郎", "Alpha"]}}}}
+    assert sent[-1]["provider"] == {"options": {"azure": {**azure, "phraseList": {"phrases": ["山田太郎", "Alpha"]}}}}
     assert "山田太郎".encode("utf-8") in raw[-1]  # raw UTF-8 in the body, not \u escapes
     backend.transcribe_result(audio, None, None, True)
-    assert sent[-1]["provider"] == {"options": {"azure": style}}
+    assert sent[-1]["provider"] == {"options": {"azure": azure}}
     backend.transcribe_result(audio, None, None, True, model_id="microsoft/mai-transcribe-2.5", phrases=["山田太郎"])
-    assert sent[-1]["provider"] == {"options": {"azure": {**style, "phraseList": {"phrases": ["山田太郎"]}}}}
+    assert sent[-1]["provider"] == {"options": {"azure": {**azure, "phraseList": {"phrases": ["山田太郎"]}}}}
     backend.transcribe_result(audio, None, None, True, model_id="x-ai/grok-stt-2.0", phrases=["山田太郎"])
     assert "provider" not in sent[-1]
     # Azure caps: over-long phrases dropped, the rest cut to the count cap.
