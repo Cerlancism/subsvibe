@@ -203,6 +203,10 @@ MAI_SPEC = replace(LONG_FORM_SPEC, phrase_list_provider="azure")
 
 MODEL_SPECS: dict[str, RemoteModelSpec] = {
     "microsoft/mai-transcribe-2": MAI_SPEC,
+    # Released 2026-12-03 as mai-transcribe-2's successor; same long-form
+    # shape. Its phrase list through Azure is not measured yet, so phrases
+    # are dropped until it is.
+    "microsoft/mai-transcribe-2.5": LONG_FORM_SPEC,
     "x-ai/grok-stt-2.0": LONG_FORM_SPEC,
     "elevenlabs/scribe-v2": LONG_FORM_SPEC,
 }

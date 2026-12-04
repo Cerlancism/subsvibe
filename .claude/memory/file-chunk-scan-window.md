@@ -202,6 +202,21 @@ bitrate runs). Env: `OPENROUTER_API_KEY` from `OPENROUTER_KEY_GENERIC` in
   wrong on every system. Do not score with a text-distance metric against
   `sample_15mins_ja.control.srt`: it omits crosstalk and penalises the
   faithful transcript (`tests/srt_cer.py` was tried and deleted).
+- **mai-transcribe-2.5 vs 2** (released 2026-12-03, same $0.1/h, read
+  2026-12-04): registered with `LONG_FORM_SPEC` (same response shape;
+  Azure phrase list not measured, so phrases dropped). Cleaner and less
+  verbatim: drops fillers, repeats and overlapping backchannels, with some
+  real short reactions lost; no invented lines. Proper nouns lean kanji
+  and land more often, but kana names get over-kanjified, and a misheard
+  term becomes a plausible real word repeated consistently (harder to
+  spot than a phonetic miss). Longer sentences mean more mid-word splits
+  from `_split_overlong`. About 30x real time.
+- **Remote long-form ranking for ja subtitles** (2026-12-04): mai-2.5 ≥
+  scribe-v2 > mai-2 > grok-stt-2.0 > local large-v3 > OpenRouter
+  whisper-large-v3 > nemotron-3.5 (unusable: duplicated fragments, gaps,
+  502s). scribe-v2 is strongest on domain terms but substitutes whole
+  names with other real names and cuts lines badly; grok-stt-2.0 is
+  fastest but drops stretches and garbles chanted/sung parts.
 - **Speed / cost per 15 min**: mai one-shot 25-60 s, $0.026; mai through
   the 30 s chunker 714 s (~16 s fixed latency per request); whisper-large-v3
   chunked 369 s. Only mai is long-form.
@@ -265,3 +280,7 @@ child (two overlapping calls, crash fails waiters).
   30 min) and the server logs `lossy fallback ... sending opus` for that
   chunk. Rare; not caused by the 512 kB margin. Fix if it ever matters:
   re-measure `[cursor, end]` after picking the seam.
+- Decimal points vanish on the per-character remote models (mai, scribe,
+  grok): the response text has `0.8` but the .srt shows `08`. The `.` arrives as a
+  mark-only word that `fold_word_marks` folds into the previous word's
+  `trailing`, and it is lost on the way to the entry text. Not fixed.
