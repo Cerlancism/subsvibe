@@ -149,5 +149,6 @@ What to look for here:
 
 ## Design doc
 
-For the full specification of what both sides should do, read `./docs/plan.md`
-(Phase 3 section). The references show *how* - the plan shows *what*.
+For the full specification of what both sides should do, read `./docs/specifications.md`
+(the "Client entry point, transcription transport and file mode" and "Transcription server"
+sections). The references show *how* - the specification shows *what*.
