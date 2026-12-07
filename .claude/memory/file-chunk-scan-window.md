@@ -89,6 +89,16 @@ the 100 min clip: 2965 s + 3071 s.
   (method `even/N,lossy`; server logs the Opus fallback as a warning). FLAC
   on 16 kHz mono can't exceed raw PCM, so ~19 min always fits the default
   budget and the guard only binds with a lowered `OPENROUTER_JSON_CAP_BYTES`.
+- **Reserved plan** (2026-12-07): `long_form_plan` in `./client/vad.py`
+  plans parts and target (time cap and byte budget alike) with each
+  boundary's pull-back reserved (`LONG_FORM_BOUNDARY_RESERVE_SECONDS` = 60 s
+  seam scan + 15 s re-heard entry): parts = ceil((rem - R) / (C - R)),
+  target = (rem + (parts - 1) R) / parts. Before, a part filled near its
+  limit plus the seam/re-hear pull-back pushed the remainder over by one
+  part (simulated ~14 % of files at 37.1 MB / 23 kB/s gained a part
+  mid-run; now 0 %, total parts slightly lower). Rejected first: a 35 MB
+  server-side target with headroom - it only moved which file lengths
+  tipped over; the budget stays as big as possible (~37.1 MB).
 - **Transport**: JSON body `POST <base>/audio/transcriptions` with
   `input_audio: {data, format: "ogg"}`, `verbose_json`, `["segment","word"]`,
   `temperature 0`, Bearer key. urllib, no SDK. Multipart exists in

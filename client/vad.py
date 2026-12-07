@@ -67,6 +67,16 @@ ENERGY_WINDOW_MS = 20
 # to be a plausible pause, and a minute of context has one.
 LONG_FORM_SCAN_SECONDS = 60.0
 
+# Long-form planning: how much of a part's capacity each boundary but the
+# last is expected to give back. The cut lands up to LONG_FORM_SCAN_SECONDS
+# before its target, and the next chunk starts back at the re-heard trailing
+# entry (split_provisional), so the remainder grows by both. Planned without
+# this, a part filled near its limit pushes the rest over by one part. The
+# re-hear share is a typical subtitle entry; a longer one only costs an
+# extra part, as before.
+LONG_FORM_REHEAR_SECONDS = 15.0
+LONG_FORM_BOUNDARY_RESERVE_SECONDS = LONG_FORM_SCAN_SECONDS + LONG_FORM_REHEAR_SECONDS
+
 # Below this much audio a chunk is not sent: nothing to hear, and a remote
 # backend answers an empty request with an error. The file-tail chunk can be
 # this short when the cursor lands on the last sample.
@@ -170,6 +180,25 @@ def _energy_seam(window: np.ndarray, lo: float, hi: float) -> list[float]:
               format_timestamp(lo), format_timestamp(hi),
               float(energy[cut]), float(np.median(energy)))
     return [lo + (cut + 0.5) * win / SAMPLE_RATE]
+
+
+def long_form_plan(remaining: float, capacity: float) -> tuple[int, float]:
+    """(parts, target seconds of the next part) for `remaining` seconds when
+    one part holds at most `capacity` seconds and every boundary but the last
+    gives back up to LONG_FORM_BOUNDARY_RESERVE_SECONDS (see there).
+
+    Each part but the last advances the cursor by its length less the
+    reserve, so N parts of length t cover (N - 1) * (t - reserve) + t. The
+    fewest N with t <= capacity, and the t that makes them even after the
+    pull-back, follow from that; the remainder after any pull-back up to the
+    reserve then plans as N - 1 parts again. Audio that fits one part is one
+    part. The reserve is capped at half the capacity so a small capacity
+    still makes progress."""
+    if remaining <= capacity:
+        return 1, remaining
+    reserve = min(LONG_FORM_BOUNDARY_RESERVE_SECONDS, capacity / 2)
+    parts = max(2, math.ceil((remaining - reserve) / (capacity - reserve)))
+    return parts, min(capacity, (remaining + (parts - 1) * reserve) / parts)
 
 
 def split_provisional(entries: list[dict], chunk: dict) -> tuple[list[dict], float]:
@@ -351,13 +380,16 @@ class CoarseChunker:
         parts no longer than max_seconds, and only the last
         LONG_FORM_SCAN_SECONDS before that target are scanned for a seam.
         Recomputed from the cursor every chunk, so the pull-back after each
-        chunk is absorbed rather than accumulated. 61 minutes become two
+        chunk is absorbed rather than accumulated, and planned with that
+        pull-back reserved (`long_form_plan`), so a part filled near its
+        limit does not push the remainder over by one part. 61 minutes become two
         chunks of ~30, not 60 + 1. Needs the file `duration` up front.
         With `lossless_bytes`, a part must also FLAC-encode under that many
         bytes (the server forwards such a request losslessly and
         re-encodes lossy past it): the candidate part is encoded once, its
         byte rate re-divides the remainder, and the cut never passes the
-        prefix that fits. The seam scan then runs on the same window. A
+        prefix that fits; the byte count is planned with the same reserve.
+        The seam scan then runs on the same window. A
         fit under `lossless_min_seconds` is not worth the extra requests:
         the part is cut by time and the server sends it lossy.
 
@@ -556,7 +588,8 @@ class CoarseChunker:
 
     def _next_long_form(self, cursor: float) -> dict | None:
         """Even split: the fewest parts of the remaining audio that fit
-        max_seconds, each cut at a seam found in the last LONG_FORM_SCAN_SECONDS
+        max_seconds (`long_form_plan`, which reserves each boundary's
+        pull-back), each cut at a seam found in the last LONG_FORM_SCAN_SECONDS
         before its target. See the class docstring. The reference SRT is not
         consulted: its onsets would pull the cut away from the even split for
         no gain, since the trailing entry is re-heard either way."""
@@ -572,8 +605,7 @@ class CoarseChunker:
             if remaining <= 0:
                 return None
 
-        parts = max(1, math.ceil(remaining / self._max_seconds))
-        target = remaining / parts
+        parts, target = long_form_plan(remaining, self._max_seconds)
         # Decode through the target plus a margin, so EOF inside that margin
         # is seen and a container estimate that ran long is corrected.
         self._fill_to(cursor + target + LONG_FORM_SCAN_SECONDS)
@@ -584,15 +616,16 @@ class CoarseChunker:
             # The decoded length is the truth; the container estimate was a
             # guide. Re-divide what is actually left.
             remaining = available
-            parts = max(1, math.ceil(remaining / self._max_seconds))
-            target = remaining / parts
+            parts, target = long_form_plan(remaining, self._max_seconds)
 
         hi = min(target, self._max_seconds, available)
         split = f"even/{parts}"
         if self._lossless_bytes:
             # Measure the candidate part as the server will see it (peak
-            # normalised, FLAC). If it overflows, its byte rate says how many
-            # parts the remainder really needs; the prefix that fits caps the
+            # normalised, FLAC). Its byte rate says how many parts the
+            # remainder needs under the budget, with the same boundary
+            # reserve as the time cap, so a part that only just fits does
+            # not push the rest over by one; the prefix that fits caps the
             # cut regardless, since the rate is an average.
             fits, rate = self._lossless_fit(cursor, hi)
             if fits < hi and fits < self._lossless_min_seconds:
@@ -600,11 +633,13 @@ class CoarseChunker:
                             "minimum); cutting by time, the server will send it lossy",
                             format_timestamp(cursor), fits, self._lossless_min_seconds)
                 split = f"even/{parts},lossy"
-            elif fits < hi:
-                parts = max(parts, math.ceil(remaining * rate / self._lossless_bytes))
-                target = remaining / parts
-                hi = min(target, fits)
-                split = f"even/{parts},flac"
+            elif rate > 0:
+                byte_parts, byte_target = long_form_plan(remaining, self._lossless_bytes / rate)
+                if byte_parts > parts or fits < hi:
+                    if byte_parts > parts:
+                        parts, target = byte_parts, byte_target
+                    hi = min(target, fits)
+                    split = f"even/{parts},flac"
 
         if parts == 1:
             self._fill_to(float("inf"))
