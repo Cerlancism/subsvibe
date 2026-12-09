@@ -24,6 +24,11 @@ SRT_TAIL_EXTEND_SECONDS = 1.0
 SRT_TAIL_EXTEND_GAP_SECONDS = 0.005
 
 SRT_MAX_LINES = 2
+# CJK text has no spaces, and character-level word backends (mai-transcribe,
+# Scribe on katakana) report one "word" per character, so a cut forced at the
+# 2-line budget lands inside words ("アンコ" | "ール"). A CJK cue may instead
+# run on to this many lines' worth: most reach a punctuation flush before it.
+SRT_MAX_LINES_CJK = 3
 SRT_WRAP_RATIO = 2.0
 
 WORD_GAP_FLUSH_SECONDS = 1.0
@@ -95,6 +100,12 @@ _BRACKET_OPENERS = frozenset("([{「『《〈【")
 _MARK_LOOKTHROUGH = _BRACKET_CLOSERS | _BRACKET_OPENERS | frozenset("\"'")
 
 
+def cue_budget(text: str) -> int:
+    """Most characters one cue may hold before a cut is forced."""
+    lines = SRT_MAX_LINES_CJK if contains_cjk(text) else SRT_MAX_LINES
+    return max_line_chars(text) * lines
+
+
 def _endswith_any(s: str, markers: frozenset[str]) -> bool:
     """True when `s` ends with a marker, looking through brackets, quotes and
     spaces that follow it ("。」", "。「", '."')."""
@@ -120,7 +131,7 @@ def entries_from_words(words: list[dict]) -> list[dict]:
 
     Flushes on: gap >= WORD_GAP_FLUSH_SECONDS (WORD_GAP_FLUSH_UNMARKED_SECONDS
     when the previous word carries no mark), accumulated text reaching the
-    2-line budget, sentence-end punctuation, or soft-break punctuation when the
+    cue budget (cue_budget), sentence-end punctuation, or soft-break punctuation when the
     accumulator already fills one line. A sentence end still counts when a
     closing bracket follows it ("。」"), and an opening bracket after it
     ("。「") moves to the start of the next cue instead of dangling at the end
@@ -152,9 +163,9 @@ def entries_from_words(words: list[dict]) -> list[dict]:
             if gap >= (WORD_GAP_FLUSH_SECONDS if marked else WORD_GAP_FLUSH_UNMARKED_SECONDS):
                 flush()
             else:
-                # would adding this word push us over the 2-line budget?
+                # would adding this word push us over the cue budget?
                 tentative = _accumulated_text(current + [word])
-                if len(tentative) > max_line_chars(tentative) * SRT_MAX_LINES:
+                if len(tentative) > cue_budget(tentative):
                     flush()
         if carry:
             word = {**word, "text": carry + str(word.get("text", "") or "")}
@@ -218,7 +229,7 @@ def _split_overlong(entries: list[dict]) -> list[dict]:
     out: list[dict] = []
     for e in entries:
         text = e["text"].strip()
-        budget = max_line_chars(text) * SRT_MAX_LINES
+        budget = cue_budget(text)
         if len(text) <= budget:
             out.append(e)
             continue
@@ -259,7 +270,9 @@ def _collapse_whitespace(text: str) -> str:
 def _wrap_two_lines(text: str) -> str:
     text = _collapse_whitespace(text)
     line_max = max_line_chars(text)
-    if len(text) <= int(line_max * SRT_WRAP_RATIO):
+    # A cue within its budget stays on one line: a CJK cue past two lines'
+    # worth would otherwise take a line break at its midpoint, inside a word.
+    if len(text) <= max(int(line_max * SRT_WRAP_RATIO), cue_budget(text)):
         return text
     midpoint = len(text) // 2
     best = -1

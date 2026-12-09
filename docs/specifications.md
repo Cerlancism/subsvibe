@@ -1492,7 +1492,7 @@ Long-form rationale: 3480 s sits a couple of minutes under the remote backend's 
 Input: words carrying `text`, `start`, `end` and optional `trailing` (punctuation/whitespace after the word), as produced by `attach_punctuation`. Words are accumulated into a current entry; before appending each word (when the entry is non-empty):
 
 - Gap = word start − previous word end. Flush if gap >= `WORD_GAP_FLUSH_SECONDS` (1.0 s) when the previous word carries a mark (non-empty stripped trailing), or >= `WORD_GAP_FLUSH_UNMARKED_SECONDS` (2.0 s) when it does not (character-level word backends leave second-long pauses inside a word).
-- Otherwise, if the accumulated text including the new word would exceed `max_line_chars × SRT_MAX_LINES` (2 lines), flush first.
+- Otherwise, if the accumulated text including the new word would exceed the cue budget (`cue_budget`), flush first.
 
 After appending a word, using its trailing:
 
@@ -1502,6 +1502,8 @@ After appending a word, using its trailing:
 Flush builds the text by joining word texts and trailings with script-aware spacing, strips trailing soft-break markers repeatedly, then strips one trailing full stop (`.`, `。`, `．`, `｡`; not `!`/`?`). Non-empty text becomes `{start: first word start, end: last word end}` rounded to 3 decimals — real word boundaries, no proportional interpolation. A carry left after the last word is appended to the final entry.
 
 Line budgets (`./utils/text.py`): `max_line_chars` is 16 for text containing CJK (Hiragana/Katakana, CJK Unified Ideographs and Extension A, Compatibility Ideographs), else 42.
+
+Cue budget (`cue_budget`, `./client/subtitle.py`): `max_line_chars × SRT_MAX_LINES_CJK` (3 lines, 48 characters) for text containing CJK, else `max_line_chars × SRT_MAX_LINES` (2 lines, 84 characters). CJK text has no spaces and character-level word backends report one word per character, so a cut forced at the budget lands inside a word; the third line lets a CJK cue run on to the next sentence-end or soft-break flush, which most reach before the budget.
 
 Script-aware joining (`_join_word_tokens`): tokens are stripped, empties skipped; a token is glued without a space when it starts with closing punctuation, follows opening punctuation or a full-width closing mark, when both neighbours are CJK or CJK joiners (`々〆ゝゞヽヾー`), or when a digit meets CJK on either side; otherwise one space separates. This avoids `3 チーム 11 人`, `甘 々`, `です。 それで` from character-level backends.
 
@@ -1515,11 +1517,11 @@ Passes, in order:
 4. `_normalize_durations` — only for non-segment-timed entries (word aligner, LLM-ASR); segment-timed (faster-whisper-style) timings are trusted as-is, sub-minimum durations included:
    - An entry shorter than 0.5 s (`SRT_MIN_DURATION_SECONDS`) is extended to start + 0.5 s, capped at the next start − 0.08 s (`SRT_NEXT_GAP_SECONDS`), never shortened. If still under 0.5 s and a next entry exists, it is merged forward into the next (start = this start, end = next end, texts space-joined) and re-examined.
    - Tail extension: every entry's end is extended by up to 1.0 s (`SRT_TAIL_EXTEND_SECONDS`), capped at the next entry's start − 0.005 s (`SRT_TAIL_EXTEND_GAP_SECONDS`).
-5. `_split_overlong`: an entry longer than `max_line_chars × 2` is split into pieces of at most that budget. Each split point is chosen within the budget window: after the last sentence-end marker, else after the last soft-break marker, else after the last space (if not at index 0), else a hard cut at the budget. If that yields one piece, or the entry is shorter than 0.5 s × pieces, the entry is kept intact (warning). Otherwise time is shared proportionally to piece length, the last piece ending exactly at the original end.
+5. `_split_overlong`: an entry longer than the cue budget (`cue_budget`: 48 characters with CJK, else 84) is split into pieces of at most that budget. Each split point is chosen within the budget window: after the last sentence-end marker, else after the last soft-break marker, else after the last space (if not at index 0), else a hard cut at the budget. If that yields one piece, or the entry is shorter than 0.5 s × pieces, the entry is kept intact (warning). Otherwise time is shared proportionally to piece length, the last piece ending exactly at the original end.
 6. Log entry text length statistics (avg, median, min, max).
 7. Write UTF-8 (no BOM), newline per `SUBSVIBE_NEWLINE` (`lf`, `crlf`, or `auto`/unset/unrecognised = platform default): 1-based index, `HH:MM:SS,mmm --> HH:MM:SS,mmm`, wrapped text, blank line. Timestamps round to whole milliseconds before decomposition (so 1422.9996 s becomes `00:23:43,000`), negatives clamp to 0.
 
-Line wrapping (`_wrap_two_lines`): text no longer than `max_line_chars × SRT_WRAP_RATIO` (2.0) is written on one line — so after step 5 only entries kept overlong get wrapped. Otherwise the break is searched outward from the midpoint (midpoint first, then −k before +k): the first position following a sentence-end or soft-break marker, or sitting on a space; if none, the midpoint. Output is always at most two lines.
+Line wrapping (`_wrap_two_lines`): text no longer than the larger of `max_line_chars × SRT_WRAP_RATIO` (2.0) and the cue budget is written on one line — so after step 5 only entries kept overlong get wrapped, and a CJK cue of 33–48 characters takes no line break. Otherwise the break is searched outward from the midpoint (midpoint first, then −k before +k): the first position following a sentence-end or soft-break marker, or sitting on a space; if none, the midpoint. Output is always at most two lines.
 
 ### SRT reading and reference overlap (`./utils/subtitle.py`)
 
