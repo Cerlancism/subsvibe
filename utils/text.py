@@ -97,6 +97,12 @@ def strip_hallucinations(text: str, threshold: int = HALLUCINATION_REPEAT_THRESH
     return fix_pattern_repeats(fix_char_repeats(text, threshold), threshold)
 
 
+# Full-width sentence-end and soft-break marks. Unlike "." or "," ("3.5",
+# "U.S.", "1,000") they never sit inside a word, so one inside a token
+# separates two words the provider ran together.
+_WIDE_BREAK_MARKS = frozenset(c for c in SENTENCE_END_MARKERS | SOFT_BREAK_MARKERS if ord(c) > 0x2FFF)
+
+
 def fold_word_marks(words: list[dict]) -> list[dict]:
     """Turn word-timestamp output that carries punctuation (as separate
     mark-only tokens, or embedded in tokens) into aligner-shaped words:
@@ -109,7 +115,12 @@ def fold_word_marks(words: list[dict]) -> list[dict]:
     A leading mark goes to the previous word's trailing, a trailing mark to
     this word's; a token that is only marks is dropped with its text and
     time span folded into the previous word. Marks before the first
-    letter-bearing word have no word to hang on and are dropped. Input dicts
+    letter-bearing word have no word to hang on and are dropped. A token
+    holding a full-width break mark between letters ("Hi。Hello。Hello", which
+    a provider returns whole because it has no spaces) is split there into
+    one word per piece, each carrying its mark as `trailing` and a share of
+    the token's time span by letter count; other interior marks are removed.
+    Input dicts
     carry `word` (or `text`), `start`, `end` and any other fields, which are
     kept; the output always uses `word`."""
     import unicodedata
@@ -133,9 +144,31 @@ def fold_word_marks(words: list[dict]) -> list[dict]:
         head, body, tail = token[:first], token[first:last + 1], token[last + 1:]
         if out:
             out[-1]["trailing"] += head
-        w["word"] = "".join(c for c in body if not is_mark(c))
-        w["trailing"] = str(w.get("trailing") or "") + tail
-        out.append(w)
+        # [letters, marks after them] per piece; a mark run splits the body
+        # only when it holds a full-width break mark.
+        pieces: list[list[str]] = [["", ""]]
+        run = ""
+        for c in body:
+            if is_mark(c):
+                run += c
+                continue
+            if run and not _WIDE_BREAK_MARKS.isdisjoint(run):
+                pieces[-1][1] = run
+                pieces.append(["", ""])
+            run = ""
+            pieces[-1][0] += c
+        pieces[-1][1] = str(w.get("trailing") or "") + tail
+        timed = len(pieces) > 1 and w.get("start") is not None and w.get("end") is not None
+        start = float(w["start"]) if timed else 0.0
+        per_letter = (float(w["end"]) - start) / sum(len(p[0]) for p in pieces) if timed else 0.0
+        done = 0
+        for letters, marks in pieces:
+            piece = {**w, "word": letters, "trailing": marks}
+            if timed:
+                piece["start"] = start + per_letter * done
+                done += len(letters)
+                piece["end"] = start + per_letter * done
+            out.append(piece)
     return out
 
 

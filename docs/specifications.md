@@ -1131,6 +1131,7 @@ Turns word-timestamp output that carries punctuation (as separate mark-only toke
 - Each input dict's token is taken from `word`, else `text` (both keys removed); all other fields are kept; output always uses `word`.
 - A token consisting only of marks is dropped: its text is appended to the previous output word's `trailing`, and the previous word's `end` is extended to the max of its end and this token's end (when the token has one). Mark-only tokens before any letter-bearing word are dropped entirely.
 - Otherwise the token is split into leading marks, body (first to last non-mark) and trailing marks: leading marks go to the previous word's `trailing`; `word` is the body with any interior marks removed; `trailing` is the token's existing `trailing` (if any) plus the trailing marks.
+- Exception to the removal: an interior run of marks holding a full-width sentence-end or soft-break mark (`。 ！ ？ 、 ， ； ：`) splits the body there. A provider returns unspaced text as one token (`Hi。Hello。Hello` across several seconds), and removing its marks would glue the letters and lose the sentence ends. Each piece becomes a word of its own with that run as its `trailing` (the last piece takes the token's trailing marks), all other fields copied, and the token's `start`–`end` shared between the pieces in proportion to their letter counts. ASCII marks never split (`3.5`, `U.S.`).
 
 #### `attach_punctuation(words, full_text)`
 
