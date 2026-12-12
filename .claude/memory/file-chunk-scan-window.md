@@ -105,8 +105,11 @@ the 100 min clip: 2965 s + 3071 s.
   `_multipart` for a spec row that needs it.
 - **Response**: `normalize_words` in `remote.py` = `fold_word_marks`
   (`./utils/text.py`, shared with the probes' `normalize_words`) plus
-  rounding: letters in `word`, every mark in the previous word's
-  `trailing`, mark-only tokens folded into the previous word. Words cross
+  rounding: marks at a token's edges go to `trailing` (leading ones to the
+  previous word's), marks inside a token stay in `word` (`0.8`, `1,500`),
+  mark-only tokens fold into the previous word, and a token boundary
+  between digits that `joins_number` would merge gets a space (a number is
+  one token, so digits across tokens are two numbers). Words cross
   the wire with `trailing`; the client's `word_from_response`
   (`./client/transcribe.py`, both parse sites) keeps it and
   `attach_punctuation` then leaves such words untouched, so the response
@@ -300,7 +303,20 @@ child (two overlapping calls, crash fails waiters).
   30 min) and the server logs `lossy fallback ... sending opus` for that
   chunk. Rare; not caused by the 512 kB margin. Fix if it ever matters:
   re-measure `[cursor, end]` after picking the seam.
-- Decimal points vanish on the per-character remote models (mai, scribe,
-  grok): the response text has `0.8` but the .srt shows `08`. The `.` arrives as a
-  mark-only word that `fold_word_marks` folds into the previous word's
-  `trailing`, and it is lost on the way to the entry text. Not fixed.
+- ~~Decimal points vanish on the per-character remote models (mai, scribe,
+  grok): the response text has `0.8` but the .srt shows `08`.~~ Closed
+  2026-12-13 (PR #2). Mechanism, checked against all 30 recorded bodies
+  under `./tests/data/` (172k tokens): the number arrives as ONE token
+  (`0.8`, `。0.8`, `1,500`, `5.6。`) and `fold_word_marks` stripped its
+  interior marks; it now keeps them. No number is ever split across
+  tokens in the recordings (the digit|digit token boundaries are lists,
+  sentence ends and Scribe's spaced `3 4人`), so `fold_word_marks` spaces
+  every such boundary the client would merge. The client merger
+  `_coalesce_numeric_words` (`./client/subtitle.py`) is for the forced
+  aligner: its Japanese tokenizer (nagisa) splits `0.8`, `1,500`, `12:30`
+  into digits and the Chinese one splits `3.5` at the point, and
+  `attach_punctuation` gives exact `trailing` there. A text-guided
+  whitespace walk (`restore_mark_spacing`) was tried and dropped: it changed
+  no subtitle in the recordings, lost sync on repetitive CJK text, and a
+  position-free text check would merge `3 4人` ("3 or 4 people") whenever
+  `34` occurs elsewhere in the response.

@@ -10,6 +10,7 @@ from utils.text import (
     SOFT_BREAK_MARKERS,
     contains_cjk,
     is_overlong,
+    joins_number,
     max_line_chars,
     output_newline,
     strip_trailing_fullstop,
@@ -126,9 +127,43 @@ def _split_trailing(trailing: str) -> tuple[str, str]:
     return s[:i], s[i:]
 
 
+def _paused(prev: dict, word: dict) -> bool:
+    """A pause after `prev` long enough to end a cue: WORD_GAP_FLUSH_SECONDS
+    after a word with a mark, WORD_GAP_FLUSH_UNMARKED_SECONDS after one
+    without."""
+    gap = float(word["start"]) - float(prev["end"])
+    marked = bool(str(prev.get("trailing", "") or "").strip())
+    return gap >= (WORD_GAP_FLUSH_SECONDS if marked else WORD_GAP_FLUSH_UNMARKED_SECONDS)
+
+
+def _coalesce_numeric_words(words: list[dict]) -> list[dict]:
+    """Merge the pieces of one number (joins_number) into one display word,
+    so its marks neither gain spaces nor end a cue, and the cue budget cannot
+    cut inside it. A pause between two pieces keeps them apart. A merged word
+    spans its pieces and takes the last one's `trailing`; the input words are
+    not modified."""
+    out: list[dict] = []
+    for i, word in enumerate(words):
+        text = str(word.get("text") or "")
+        if out and not _paused(words[i - 1], word):
+            last = out[-1]
+            left, mark = str(last.get("text") or ""), str(last.get("trailing") or "")
+            if joins_number(left, mark, text):
+                out[-1] = {
+                    **last,
+                    "text": left + mark + text,
+                    "end": max(float(last["end"]), float(word["end"])),
+                    "trailing": str(word.get("trailing") or ""),
+                }
+                continue
+        out.append(word)
+    return out
+
+
 def entries_from_words(words: list[dict]) -> list[dict]:
     """Group aligner words into subtitle entries on word boundaries.
 
+    The pieces of a number are merged first (_coalesce_numeric_words).
     Flushes on: gap >= WORD_GAP_FLUSH_SECONDS (WORD_GAP_FLUSH_UNMARKED_SECONDS
     when the previous word carries no mark), accumulated text reaching the
     cue budget (cue_budget), sentence-end punctuation, or soft-break punctuation when the
@@ -156,11 +191,9 @@ def entries_from_words(words: list[dict]) -> list[dict]:
             })
         current.clear()
 
-    for word in words:
+    for word in _coalesce_numeric_words(words):
         if current:
-            gap = float(word["start"]) - float(current[-1]["end"])
-            marked = bool(str(current[-1].get("trailing", "") or "").strip())
-            if gap >= (WORD_GAP_FLUSH_SECONDS if marked else WORD_GAP_FLUSH_UNMARKED_SECONDS):
+            if _paused(current[-1], word):
                 flush()
             else:
                 # would adding this word push us over the cue budget?

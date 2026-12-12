@@ -102,15 +102,30 @@ def strip_hallucinations(text: str, threshold: int = HALLUCINATION_REPEAT_THRESH
 # separates two words the provider ran together.
 _WIDE_BREAK_MARKS = frozenset(c for c in SENTENCE_END_MARKERS | SOFT_BREAK_MARKERS if ord(c) > 0x2FFF)
 
+# Marks that sit inside a number: decimal points, group separators (the
+# non-breaking spaces included), times, fractions, ranges and signs.
+NUMERIC_SEPARATORS = frozenset(".,:/-+．٫٬\u00a0\u202f")
+
+
+def joins_number(left: str, mark: str, right: str) -> bool:
+    """True when `left`, `mark` and `right` read as one number: decimal digits
+    either side of one numeric separator ("3.5", "1,000", "12:30") or of
+    nothing, as a tokenizer that splits a number into digits leaves them."""
+    return (
+        (not mark or mark in NUMERIC_SEPARATORS)
+        and left[-1:].isdecimal()
+        and right[:1].isdecimal()
+    )
+
 
 def fold_word_marks(words: list[dict]) -> list[dict]:
     """Turn word-timestamp output that carries punctuation (as separate
-    mark-only tokens, or embedded in tokens) into aligner-shaped words:
-    letters only in `word`, every mark in the previous word's `trailing`,
-    which is what entries_from_words flushes on. Words that carry `trailing`
-    make attach_punctuation return them untouched, so the response text is
-    never searched and a text-vs-words spelling difference cannot misplace
-    or duplicate anything.
+    mark-only tokens, or embedded in tokens) into subtitle words: internal
+    marks stay in `word`, boundary marks go to `trailing`, which is what
+    entries_from_words flushes on. If any word has non-empty `trailing`,
+    attach_punctuation returns all words untouched, so the response text
+    cannot restore discarded internal marks or misplace punctuation due to
+    a text-vs-words spelling difference.
 
     A leading mark goes to the previous word's trailing, a trailing mark to
     this word's; a token that is only marks is dropped with its text and
@@ -119,10 +134,15 @@ def fold_word_marks(words: list[dict]) -> list[dict]:
     holding a full-width break mark between letters ("Hi。Hello。Hello", which
     a provider returns whole because it has no spaces) is split there into
     one word per piece, each carrying its mark as `trailing` and a share of
-    the token's time span by letter count; other interior marks are removed.
-    Input dicts
-    carry `word` (or `text`), `start`, `end` and any other fields, which are
-    kept; the output always uses `word`."""
+    the token's time span by non-mark character count; other interior marks
+    are kept verbatim. Input dicts carry `word` (or `text`), `start`, `end`
+    and any other fields, which are kept; the output always uses `word`.
+
+    A provider returns a number as one token, marks and all ("0.8",
+    "1,500"), so digits either side of a token boundary are two numbers
+    ("3 4人", "1, 2", "1990. 20"). The word stream has no whitespace, so
+    where such a boundary would read as one number (joins_number) its
+    `trailing` gets a space."""
     import unicodedata
 
     def is_mark(c: str) -> bool:
@@ -144,8 +164,8 @@ def fold_word_marks(words: list[dict]) -> list[dict]:
         head, body, tail = token[:first], token[first:last + 1], token[last + 1:]
         if out:
             out[-1]["trailing"] += head
-        # [letters, marks after them] per piece; a mark run splits the body
-        # only when it holds a full-width break mark.
+        # [body, trailing marks] per piece; a mark run splits the body only
+        # when it holds a full-width break mark. Other runs stay in the body.
         pieces: list[list[str]] = [["", ""]]
         run = ""
         for c in body:
@@ -155,20 +175,29 @@ def fold_word_marks(words: list[dict]) -> list[dict]:
             if run and not _WIDE_BREAK_MARKS.isdisjoint(run):
                 pieces[-1][1] = run
                 pieces.append(["", ""])
+            else:
+                pieces[-1][0] += run
             run = ""
             pieces[-1][0] += c
         pieces[-1][1] = str(w.get("trailing") or "") + tail
         timed = len(pieces) > 1 and w.get("start") is not None and w.get("end") is not None
         start = float(w["start"]) if timed else 0.0
-        per_letter = (float(w["end"]) - start) / sum(len(p[0]) for p in pieces) if timed else 0.0
+        counts = [sum(not is_mark(c) for c in text) for text, _ in pieces]
+        per_letter = (float(w["end"]) - start) / sum(counts) if timed else 0.0
         done = 0
-        for letters, marks in pieces:
-            piece = {**w, "word": letters, "trailing": marks}
+        for (text, marks), count in zip(pieces, counts):
+            piece = {**w, "word": text, "trailing": marks}
             if timed:
                 piece["start"] = start + per_letter * done
-                done += len(letters)
+                done += count
                 piece["end"] = start + per_letter * done
             out.append(piece)
+    # With no marks at all, attach_punctuation reads the spacing from the
+    # response text instead, and a whitespace `trailing` would stop it.
+    if any(w["trailing"] for w in out):
+        for w, nxt in zip(out, out[1:]):
+            if joins_number(w["word"], w["trailing"], nxt["word"]):
+                w["trailing"] += " "
     return out
 
 
