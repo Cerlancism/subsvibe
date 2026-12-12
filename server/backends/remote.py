@@ -322,9 +322,9 @@ def _is_bracketed(token: str) -> bool:
 
 
 def normalize_words(raw_words: list) -> list[dict]:
-    """The provider's `words` as aligner-shaped words that already carry
-    their punctuation (fold_word_marks): letters in `word`, marks in the
-    previous word's `trailing`, timings rounded. Whisper providers embed
+    """The provider's `words` with punctuation folded by fold_word_marks:
+    internal marks stay in `word`, boundary marks go to `trailing`, and
+    timings are rounded. Whisper providers embed
     marks in the token ("さい。"); mai-transcribe-2 emits each mark as a word
     of its own; both fold the same way. The client's attach_punctuation
     leaves words with `trailing` as they are, so the response text is never

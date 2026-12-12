@@ -153,7 +153,7 @@ def _is_punctuation(token: str) -> bool:
 
 def normalize_words(words: list) -> list[dict]:
     """fold_word_marks (./utils/text.py) over SDK word objects or dicts:
-    letters only in `word`, every mark in the previous word's `trailing`.
+    internal marks stay in `word`, boundary marks go to `trailing`.
     What the `openrouter` server backend does before handing words to the
     client. Returns plain dicts."""
     def as_dict(w) -> dict:
