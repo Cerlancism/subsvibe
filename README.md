@@ -17,7 +17,7 @@ https://github.com/user-attachments/assets/b37d3e33-bccf-4005-acb2-2b9f02da6267
 - **Live previews.** Subtitles update in place while speech is ongoing and are finalized when a pause is detected or the segment reaches its length limit.
 - **LLM refinement and translation.** In live mode, an LLM can revise transcriptions and translate them using previous finalized utterances as context.
 - **Local or remote processing.** Audio capture and voice activity detection run locally. Transcription and LLM processing can each use a local server, another machine on your network, or a hosted API.
-- **Configurable models and endpoints.** The bundled transcription server supports Faster Whisper (the default), Qwen3-ASR, and Anime Whisper. Set `TRANSCRIPT_BASE_URL` to the SubsVibe server's local or remote address. The LLM stage supports OpenAI-compatible endpoints, including Ollama, LM Studio, and vLLM.
+- **Configurable models and endpoints.** The bundled transcription server supports Faster Whisper (the default), Qwen3-ASR, and Anime Whisper locally, and hosted speech-to-text models (MAI-Transcribe, Grok STT, ElevenLabs Scribe) through OpenRouter. Set `TRANSCRIPT_BASE_URL` to the SubsVibe server's local or remote address. The LLM stage supports OpenAI-compatible endpoints, including Ollama, LM Studio, and vLLM.
 
 ## How it works
 
@@ -69,7 +69,7 @@ To run the transcription server on a Colab GPU, see the [Colab setup helper](scr
 |-------|-------------|:----:|:----:|
 | **Input** | Live: records system audio via loopback (SoundCard). File: decodes an audio/video file to PCM (PyAV). | ✓ | ✓ |
 | **VAD** | Silero VAD (with a WebRTC VAD second-chance pass) marks speech. Live drops silence/noise; file mode keeps the whole timeline and only uses VAD to choose segment boundaries. | ✓ | ✓ |
-| **Transcribe** | Converts speech to text (Faster Whisper, Qwen3-ASR, or Anime Whisper). | ✓ | ✓ |
+| **Transcribe** | Converts speech to text (Faster Whisper, Qwen3-ASR, Anime Whisper, or a hosted model via OpenRouter). | ✓ | ✓ |
 | **LLM** | Corrects errors, adds context, translates (any OpenAI-compatible API). | ✓ | - |
 | **Subtitle** | Times and wraps lines into SRT (line-wrap, CPS, reading-time heuristics). | ✓ | ✓ |
 
@@ -77,14 +77,15 @@ In live mode each stage runs in its own thread, connected by queues. File mode r
 
 ## Transcription backends
 
-| Backend | Model size | Device | Strength |
-|---------|-----------|--------|----------|
-| **Faster Whisper** | tiny / base / small / medium / large-v3 | GPU or CPU (int8) | Fast, low memory, proven quality, ~100 languages |
-| **Qwen3-ASR-1.7B** | 1.7B params | GPU (bfloat16) | 30 languages + 22 Chinese dialects, auto language detection, SOTA accuracy |
-| **Qwen3-ASR-0.6B** | 0.6B params | GPU (bfloat16) | Lighter weight; ~2000× throughput at high concurrency on the vLLM backend |
-| **Anime Whisper** | based on Whisper-large-v2 | GPU or CPU | Japanese-only, fine-tuned on Japanese media content |
+| Backend (`--backend`) | Default model | Runs on | Word timestamps | Notes |
+|---------|---------------|---------|-----------------|-------|
+| **`faster-whisper`** (default) | `Systran/faster-whisper-large-v3` | GPU (float16) or CPU (int8) | native | Any CTranslate2 Whisper size; ~100 languages; the only local backend that runs two requests' inference at once |
+| **`qwen`** | `Qwen/Qwen3-ASR-1.7B` | GPU (bfloat16), CPU possible but slow | Qwen3 forced aligner | 30 languages + 22 Chinese dialects; `Qwen/Qwen3-ASR-0.6B` is the lighter option |
+| **`anime-whisper`** | `litagin/anime-whisper` | GPU (float16) or CPU | Qwen3 forced aligner | Japanese only (kotoba-whisper-v2.0 fine-tuned on anime/game speech) |
+| **`openrouter`** | `microsoft/mai-transcribe-2.5` | remote (OpenRouter API) | provider's | Nothing loads locally. Long-form models (`microsoft/mai-transcribe-2` / `2.5`, `x-ai/grok-stt-2.0`, `elevenlabs/scribe-v2`) take up to an hour per request; mai models also read a `--phrases` keyword list. Needs `OPENROUTER_API_KEY` |
 
-All backends accept `(np.ndarray, sample_rate)` tuples, so the VAD stage feeds them identically. Switch via config - no pipeline changes needed. Qwen3-ASR streaming requires the vLLM backend (`qwen-asr[vllm]`).
+The server serves all backends at once; each session picks one with `--backend` and `--model` (defaults in `scripts/env.sh`).
+
 
 ## Hybrid live mode
 
